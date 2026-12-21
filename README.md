@@ -17,8 +17,11 @@ A desktop calculator built with Python and CustomTkinter. It features a soft neu
 - Postfix percent conversion (`50%` evaluates to `0.5`; `200+10%` evaluates to `200.1`)
 - Readable messages for invalid input, out-of-range functions, and division by zero
 - Bounded expression parsing and numeric limits for supported math operations
+- An AI math assistant for word problems and advanced questions, supporting OpenAI, Anthropic, Google Gemini, and OpenAI-compatible endpoints
+- API keys stored in the operating system credential store, not in the settings file
+- Optional Google sign-in using a verified desktop OAuth flow; the profile stays on this computer
 
-Calculation history is stored in the user's application data/state directory. Calculator memory resets when the app closes.
+Calculation history and non-secret settings are stored in the user's application data/state directory. Calculator memory resets when the app closes. Google sign-in creates a local profile only; this desktop app does not have a cloud account service or sync data between devices.
 
 ## Requirements
 
@@ -56,8 +59,31 @@ python -m venv .venv
 | `H` | Open calculation history |
 | `S` | Toggle scientific mode |
 | `T` | Switch light/dark theme |
+| `A` | Open the AI Math Assistant |
 
 Use the on-screen buttons to switch between degrees and radians and operate calculator memory. The app limits expression length, nesting depth, exponent size, and result magnitude to keep calculations responsive.
+
+Press `A` or select **AI** to open the AI Math Assistant.
+
+## AI math assistant
+
+1. Select **AI Settings**, choose a provider, and enter its model name. The provider account and API access must already be set up with that provider.
+2. Enter the API key. It is saved with the operating system's credential manager (Windows Credential Manager, macOS Keychain, or the Linux Secret Service); it is not written to the calculator settings or history files.
+3. Type a math question and select **Solve with AI**. The question is sent to the selected provider over HTTPS. AI answers can be wrong, so verify important calculations.
+
+OpenAI-compatible endpoints can be configured with a base URL such as `https://api.example.com/v1`. Non-local endpoints must use HTTPS; HTTP is accepted only for loopback development servers.
+
+## Google sign-in
+
+Google sign-in is optional and saves a verified name, email, and Google account ID locally. It does not create an account on a calculator server, upload history, or enable cross-device sync. The identity token is used only to verify sign-in and is not saved.
+
+To configure it:
+
+1. In Google Cloud Console, create an OAuth client ID with application type **Desktop app** and configure the OAuth consent screen for your project. While the consent screen is in testing, add your Google account as a test user.
+2. Copy the client ID into **AI Settings → Google OAuth Desktop client ID**. The client ID is public configuration; do not enter a client secret.
+3. Select **Sign in with Google**. The app opens the system browser and completes sign-in through a temporary loopback callback protected with state, PKCE, and ID-token verification.
+
+The local profile is stored in the same user settings file as the selected provider and model. Select **Sign out** to remove it from this computer.
 
 ## Run tests
 
@@ -73,7 +99,7 @@ Push a version tag such as `v1.0.0` to trigger a Windows executable build and pu
 
 ```powershell
 python -m pip install -r requirements-dev.txt
-python -m PyInstaller --noconfirm --clean --onefile --windowed --collect-all customtkinter --name ModernCalculator calc.py
+python -m PyInstaller --noconfirm --clean --onefile --windowed --collect-all customtkinter --collect-all keyring --collect-all google.auth --collect-all google.oauth2 --collect-all requests --name ModernCalculator calc.py
 ```
 
 The resulting executable is written to `dist\ModernCalculator.exe`.

@@ -1,1 +1,4 @@
 customtkinter>=6.0,<7.0
+keyring>=24.3,<27.0
+google-auth>=2.40,<3.0
+requests>=2.32,<3.0

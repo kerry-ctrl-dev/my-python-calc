@@ -10,6 +10,9 @@ from tkinter import filedialog, messagebox
 
 import customtkinter as ctk
 
+from app_settings import AppSettings, load_app_settings, settings_file_path, user_data_directory
+from assistant_ui import AssistantWindow
+
 # --- APPEARANCE & THEME CONFIGURATION ---
 ctk.set_appearance_mode("dark")
 ctk.set_default_color_theme("blue")
@@ -23,11 +26,7 @@ MAX_EXPONENT_MAGNITUDE = 1000
 
 def history_file_path():
     """Return a per-user location for persisted calculator history."""
-    if os.name == "nt":
-        base = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming")
-    else:
-        base = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state")
-    return base / "modern-python-calculator" / "history.json"
+    return user_data_directory() / "history.json"
 
 
 def load_history(path):
@@ -238,7 +237,21 @@ class ModernCalculator(ctk.CTk):
         self.memory_value = 0
         self.calculation_history = []
         self.history_path = history_file_path()
+        self.app_settings_path = settings_file_path()
+        try:
+            self.app_settings = load_app_settings(self.app_settings_path)
+        except (OSError, ValueError):
+            logging.exception("Could not load calculator settings from %s", self.app_settings_path)
+            self.app_settings = AppSettings()
+            self.after_idle(
+                lambda: messagebox.showwarning(
+                    "Settings unavailable",
+                    "Saved AI and account settings could not be read. You can configure them again.",
+                    parent=self,
+                )
+            )
         self.history_window = None
+        self.ai_window = None
         self.theme_mode = "dark"
         self._theme_widgets = []
         self._last_display_text = "0"
@@ -270,7 +283,7 @@ class ModernCalculator(ctk.CTk):
             text_color="#E5E5EA",
             corner_radius=12,
             height=28,
-            width=115,
+            width=102,
             command=self.toggle_scientific_mode
         )
         self._register_theme_widget(
@@ -289,7 +302,7 @@ class ModernCalculator(ctk.CTk):
             text_color="#E5E5EA",
             corner_radius=12,
             height=28,
-            width=100,
+            width=82,
             command=self.toggle_theme
         )
         self._register_theme_widget(
@@ -297,7 +310,26 @@ class ModernCalculator(ctk.CTk):
             {"fg_color": "#242429", "hover_color": "#323238", "text_color": "#E5E5EA"},
             {"fg_color": "#DDE3EE", "hover_color": "#CDD6E5", "text_color": "#30384A"}
         )
-        self.theme_btn.pack(side="left", padx=(8, 0))
+        self.theme_btn.pack(side="left", padx=(6, 0))
+
+        self.ai_btn = ctk.CTkButton(
+            top_frame,
+            text="AI",
+            font=("Segoe UI Semibold", 12),
+            fg_color="#242429",
+            hover_color="#323238",
+            text_color="#E5E5EA",
+            corner_radius=12,
+            height=28,
+            width=48,
+            command=self.show_ai_assistant,
+        )
+        self._register_theme_widget(
+            self.ai_btn,
+            {"fg_color": "#242429", "hover_color": "#323238", "text_color": "#E5E5EA"},
+            {"fg_color": "#DDE3EE", "hover_color": "#CDD6E5", "text_color": "#30384A"},
+        )
+        self.ai_btn.pack(side="right", padx=(0, 6))
 
         self.history_btn = ctk.CTkButton(
             top_frame,
@@ -308,7 +340,7 @@ class ModernCalculator(ctk.CTk):
             text_color="#E5E5EA",
             corner_radius=12,
             height=28,
-            width=72,
+            width=64,
             command=self.show_history
         )
         self._register_theme_widget(
@@ -700,6 +732,13 @@ class ModernCalculator(ctk.CTk):
         self.angle_mode = "RAD" if self.angle_mode == "DEG" else "DEG"
         self.angle_btn.configure(text=self.angle_mode)
 
+    def show_ai_assistant(self):
+        """Open the AI math and local Google account window."""
+        if self.ai_window is not None and self.ai_window.winfo_exists():
+            self.ai_window.focus()
+            return
+        self.ai_window = AssistantWindow(self)
+
     def bind_keyboard(self):
         """Bind physical keyboard keys to calculator inputs."""
         self.bind("<Key>", self.on_key_press)
@@ -722,6 +761,9 @@ class ModernCalculator(ctk.CTk):
             return "break"
         if shortcut == "t":
             self.toggle_theme()
+            return "break"
+        if shortcut == "a":
+            self.show_ai_assistant()
             return "break"
 
         char_map = {
