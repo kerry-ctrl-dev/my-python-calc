@@ -1,11 +1,12 @@
 import ast
+import csv
 import json
 import logging
 import math
 import os
 import re
 from pathlib import Path
-from tkinter import messagebox
+from tkinter import filedialog, messagebox
 
 import customtkinter as ctk
 
@@ -63,6 +64,63 @@ def save_history(path, entries):
         encoding="utf-8"
     )
     os.replace(temporary_path, path)
+
+
+def export_history_to_csv(path, entries):
+    """Write calculation history to a CSV file in chronological order."""
+    with Path(path).open("w", encoding="utf-8", newline="") as history_file:
+        writer = csv.writer(history_file)
+        writer.writerow(("Expression", "Result"))
+        writer.writerows(entries)
+
+
+def _apply_percent_operators(expression):
+    """Convert postfix percent markers into multiplication by one hundredth."""
+    while "%" in expression:
+        percent_index = expression.rfind("%")
+        end = percent_index - 1
+        while end >= 0 and expression[end].isspace():
+            end -= 1
+        if end < 0:
+            raise ValueError("Percent must follow a value.")
+
+        if expression[end] == ")":
+            depth = 0
+            start = end
+            while start >= 0:
+                if expression[start] == ")":
+                    depth += 1
+                elif expression[start] == "(":
+                    depth -= 1
+                    if depth == 0:
+                        break
+                start -= 1
+            if start < 0:
+                raise ValueError("Percent follows an unmatched parenthesis.")
+            name_end = start - 1
+            while name_end >= 0 and expression[name_end].isspace():
+                name_end -= 1
+            name_start = name_end
+            while name_start >= 0 and (expression[name_start].isalnum() or expression[name_start] == "_"):
+                name_start -= 1
+            if name_start < name_end:
+                start = name_start + 1
+        elif expression[end].isdigit() or expression[end] == ".":
+            start = end
+            while start >= 0 and (expression[start].isdigit() or expression[start] == "."):
+                start -= 1
+            start += 1
+        elif expression[end].isalpha() or expression[end] == "_":
+            start = end
+            while start >= 0 and (expression[start].isalnum() or expression[start] == "_"):
+                start -= 1
+            start += 1
+        else:
+            raise ValueError("Percent must follow a value.")
+
+        operand = expression[start:percent_index].strip()
+        expression = f"{expression[:start]}({operand}*0.01){expression[percent_index + 1:]}"
+    return expression
 
 
 class SafeMathEvaluator:
@@ -855,6 +913,23 @@ class ModernCalculator(ctk.CTk):
         self.current_expression = ""
         self.result_displayed = True
 
+    @staticmethod
+    def _friendly_error_message(error):
+        """Translate calculation exceptions into concise calculator messages."""
+        if isinstance(error, ZeroDivisionError):
+            return "Cannot divide by zero"
+        if isinstance(error, OverflowError):
+            return "Number is too large"
+        if isinstance(error, SyntaxError):
+            return "Invalid expression"
+        if isinstance(error, NameError):
+            return "Unknown function or constant"
+        if isinstance(error, ValueError) and str(error) == "math domain error":
+            return "Function input is out of range"
+        if isinstance(error, ValueError) and str(error):
+            return str(error)
+        return "Invalid expression"
+
     def _evaluate_expression_value(self, display_expr):
         """Evaluate a display expression after validating its allowed AST nodes."""
         if len(display_expr) > MAX_EXPRESSION_LENGTH:
@@ -880,11 +955,16 @@ class ModernCalculator(ctk.CTk):
             display_expr.replace("×", "*")
             .replace("÷", "/")
             .replace("−", "-")
-            .replace("%", "/100")
             .replace("^", "**")
             .replace("√(", "sqrt(")
             .replace("π", "pi")
         )
+        expr = _apply_percent_operators(expr)
+        number_token = r"(?<![\d.])(?:\d+(?:\.\d*)?|\.\d+)(?![\d.])"
+        constant_token = r"(?<![A-Za-z_])(?:pi|e)(?![A-Za-z_])"
+        operand_end = rf"(?:{number_token}|{constant_token}|\))"
+        operand_start = rf"(?:{number_token}|{constant_token}|\(|[A-Za-z_]\w*\s*\()"
+        expr = re.sub(rf"({operand_end})(?={operand_start})", r"\1*", expr)
 
         parsed = ast.parse(expr, mode="eval")
         if not SafeMathEvaluator.is_safe(parsed):
@@ -920,12 +1000,11 @@ class ModernCalculator(ctk.CTk):
                 raise OverflowError("Result is non-finite")
             self.memory_value += direction * value
             self.memory_indicator.configure(text="M")
-        except ZeroDivisionError:
-            self._show_error(self.current_expression, "Can't ÷ 0")
-        except OverflowError:
-            self._show_error(self.current_expression, "Overflow")
-        except (SyntaxError, TypeError, ValueError, NameError):
-            self._show_error(self.current_expression, "Error")
+        except (
+            ZeroDivisionError, OverflowError, SyntaxError,
+            TypeError, ValueError, NameError
+        ) as error:
+            self._show_error(self.current_expression, self._friendly_error_message(error))
 
     def recall_memory(self):
         """Insert the stored memory value into the current expression."""
@@ -989,6 +1068,22 @@ class ModernCalculator(ctk.CTk):
         )
         clear_button.pack(side="right")
 
+        export_button = ctk.CTkButton(
+            header,
+            text="Export CSV",
+            width=78,
+            height=28,
+            fg_color="#3A3A40",
+            hover_color="#4C4C54",
+            command=self.export_history
+        )
+        self._register_theme_widget(
+            export_button,
+            {"fg_color": "#3A3A40", "hover_color": "#4C4C54", "text_color": "#FFFFFF"},
+            {"fg_color": "#DDE3EE", "hover_color": "#CDD6E5", "text_color": "#30384A"}
+        )
+        export_button.pack(side="right", padx=(0, 8))
+
         self.history_items_frame = ctk.CTkScrollableFrame(
             self.history_window,
             fg_color="transparent"
@@ -1048,9 +1143,54 @@ class ModernCalculator(ctk.CTk):
 
     def clear_history(self):
         """Remove saved calculations from the history list."""
+        if not self.calculation_history:
+            return
+        if not messagebox.askyesno(
+            "Clear history",
+            "Delete all saved calculations? This cannot be undone.",
+            parent=self
+        ):
+            return
         self.calculation_history.clear()
         self._persist_history()
         self.refresh_history_window()
+
+    def export_history(self):
+        """Save calculation history as a CSV file selected by the user."""
+        if not self.calculation_history:
+            messagebox.showinfo(
+                "No history",
+                "There are no calculations to export.",
+                parent=self
+            )
+            return
+
+        destination = filedialog.asksaveasfilename(
+            parent=self,
+            title="Export calculation history",
+            defaultextension=".csv",
+            filetypes=(("CSV files", "*.csv"),),
+            initialfile="calculator-history.csv"
+        )
+        if not destination:
+            return
+
+        try:
+            export_history_to_csv(destination, self.calculation_history)
+        except OSError:
+            logging.exception("Could not export calculator history to %s", destination)
+            messagebox.showerror(
+                "Export failed",
+                "Calculation history could not be written to that file.",
+                parent=self
+            )
+            return
+
+        messagebox.showinfo(
+            "Export complete",
+            f"Exported {len(self.calculation_history)} calculations.",
+            parent=self
+        )
 
     def evaluate_expression(self):
         """Parses and safely evaluates the current mathematical expression."""
@@ -1073,12 +1213,11 @@ class ModernCalculator(ctk.CTk):
             if self.history_window is not None and self.history_window.winfo_exists():
                 self.refresh_history_window()
 
-        except ZeroDivisionError:
-            self._show_error(display_expr, "Can't ÷ 0")
-        except OverflowError:
-            self._show_error(display_expr, "Overflow")
-        except (SyntaxError, TypeError, ValueError, NameError):
-            self._show_error(display_expr, "Error")
+        except (
+            ZeroDivisionError, OverflowError, SyntaxError,
+            TypeError, ValueError, NameError
+        ) as error:
+            self._show_error(display_expr, self._friendly_error_message(error))
 
     def update_display(self, text):
         """Updates the main readout label and dynamically scales font size."""
