@@ -384,7 +384,7 @@ class ModernCalculator(ctk.CTk):
         if width <= 1:
             return
         char_count = max(len(self._last_display_text), 1)
-        font_size = min(48, max(14, int(width / (char_count * 0.62)))
+        font_size = min(48, max(14, int(width / (char_count * 0.62))))
         if font_size != self._last_display_font_size:
             self._last_display_font_size = font_size
             self.display_label.configure(font=("Segoe UI Semibold", font_size))
