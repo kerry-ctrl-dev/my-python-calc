@@ -41,12 +41,12 @@ class ModernCalculator(ctk.CTk):
 
         # Window configuration
         self.title("Modern Calculator")
-        self.normal_width = 340
-        self.sci_width = 520
-        self.window_height = 560
+        self.normal_width = 380
+        self.sci_width = 570
+        self.window_height = 620
         self.geometry(f"{self.normal_width}x{self.window_height}")
         self.resizable(False, False)
-        self.configure(fg_color="#121214")
+        self.configure(fg_color="#1B1D24")
 
         # State variables
         self.current_expression = ""
@@ -111,26 +111,83 @@ class ModernCalculator(ctk.CTk):
 
     def create_display(self):
         """Top display area for history expression and current readout."""
-        display_frame = ctk.CTkFrame(self, fg_color="transparent")
-        display_frame.pack(fill="x", padx=20, pady=(14, 12))
+        display_frame = ctk.CTkFrame(
+            self,
+            fg_color="#22252E",
+            corner_radius=22,
+            border_width=1,
+            border_color="#343843"
+        )
+        display_frame.pack(fill="x", padx=18, pady=(18, 14), ipady=8)
+
+        header = ctk.CTkFrame(display_frame, fg_color="transparent")
+        header.pack(fill="x", padx=16, pady=(4, 0))
+        ctk.CTkLabel(
+            header,
+            text="CALCULATOR",
+            font=("Segoe UI Semibold", 11),
+            text_color="#9299A8",
+            anchor="w"
+        ).pack(side="left")
+        self.memory_indicator = ctk.CTkLabel(
+            header,
+            text="",
+            font=("Segoe UI Semibold", 11),
+            text_color="#64D2FF",
+            anchor="e"
+        )
+        self.memory_indicator.pack(side="right")
 
         self.history_label = ctk.CTkLabel(
             display_frame,
             text="",
-            font=("Segoe UI", 16),
-            text_color="#8E8E93",
+            font=("Segoe UI", 14),
+            text_color="#9BA2B0",
             anchor="e"
         )
-        self.history_label.pack(fill="x")
+        self.history_label.pack(fill="x", padx=16, pady=(8, 0))
 
         self.display_label = ctk.CTkLabel(
             display_frame,
             text="0",
-            font=("Segoe UI Semibold", 44),
+            font=("Segoe UI Semibold", 48),
             text_color="#FFFFFF",
             anchor="e"
         )
-        self.display_label.pack(fill="x", pady=(4, 0))
+        self.display_label.pack(fill="x", padx=16, pady=(0, 5))
+
+    def create_neumorphic_button(
+        self,
+        parent,
+        text,
+        command,
+        fg_color,
+        hover_color,
+        text_color="#FFFFFF",
+        font_size=20,
+        border_color="#454A56",
+        corner_radius=17
+    ):
+        """Create a raised button with a soft lower-right shadow and beveled edge."""
+        surface = ctk.CTkFrame(
+            parent,
+            fg_color="#111319",
+            corner_radius=corner_radius
+        )
+        button = ctk.CTkButton(
+            surface,
+            text=text,
+            font=("Segoe UI Semibold", font_size),
+            fg_color=fg_color,
+            hover_color=hover_color,
+            text_color=text_color,
+            border_width=1,
+            border_color=border_color,
+            corner_radius=max(corner_radius - 2, 1),
+            command=command
+        )
+        button.place(relx=0, rely=0, relwidth=0.96, relheight=0.94)
+        return surface
 
     def create_main_container(self):
         """Container holding the scientific keypad (collapsible) and standard keypad."""
@@ -160,20 +217,21 @@ class ModernCalculator(ctk.CTk):
             ("sin", 0, 0), ("cos", 0, 1),
             ("tan", 1, 0), ("√", 1, 1),
             ("xʸ",  2, 0), ("x²", 2, 1),
-            ("(",   3, 0), (")", 3, 1),
-            ("π",   4, 0), ("e", 4, 1),
+            ("(", 3, 0), (")", 3, 1),
+            ("π", 4, 0), ("e", 4, 1),
         ]
 
         for text, row, col in sci_buttons:
-            btn = ctk.CTkButton(
+            btn = self.create_neumorphic_button(
                 self.sci_frame,
                 text=text,
-                font=("Segoe UI Semibold", 18),
+                command=lambda t=text: self.on_button_click(t),
                 fg_color=SCI_BG,
                 hover_color=SCI_HOVER,
-                text_color="#64D2FF",
-                corner_radius=16,
-                command=lambda t=text: self.on_button_click(t)
+                text_color="#8DDEFF",
+                font_size=17,
+                border_color="#39414B",
+                corner_radius=16
             )
             btn.grid(row=row, column=col, padx=4, pady=5, sticky="nsew")
 
@@ -197,15 +255,16 @@ class ModernCalculator(ctk.CTk):
             ("M+", 0, 0), ("M−", 0, 1), ("MR", 0, 2), ("MC", 0, 3),
         ]
         for text, row, col in memory_buttons:
-            btn = ctk.CTkButton(
+            btn = self.create_neumorphic_button(
                 self.std_frame,
                 text=text,
-                font=("Segoe UI Semibold", 13),
+                command=lambda t=text: self.on_button_click(t),
                 fg_color="#1C1C21",
                 hover_color="#2C2C34",
                 text_color="#64D2FF",
-                corner_radius=12,
-                command=lambda t=text: self.on_button_click(t)
+                font_size=13,
+                border_color="#38404B",
+                corner_radius=12
             )
             btn.grid(row=row, column=col, padx=4, pady=4, sticky="nsew")
 
@@ -213,38 +272,38 @@ class ModernCalculator(ctk.CTk):
             ("C", 1, 0, TOP_BG, TOP_HOVER, 1),
             ("⌫", 1, 1, TOP_BG, TOP_HOVER, 1),
             ("%", 1, 2, TOP_BG, TOP_HOVER, 1),
-            ("÷", 1, 3, OP_BG,  OP_HOVER,  1),
-
+            ("÷", 1, 3, OP_BG, OP_HOVER, 1),
             ("7", 2, 0, NUM_BG, NUM_HOVER, 1),
             ("8", 2, 1, NUM_BG, NUM_HOVER, 1),
             ("9", 2, 2, NUM_BG, NUM_HOVER, 1),
-            ("×", 2, 3, OP_BG,  OP_HOVER,  1),
-
+            ("×", 2, 3, OP_BG, OP_HOVER, 1),
             ("4", 3, 0, NUM_BG, NUM_HOVER, 1),
             ("5", 3, 1, NUM_BG, NUM_HOVER, 1),
             ("6", 3, 2, NUM_BG, NUM_HOVER, 1),
-            ("−", 3, 3, OP_BG,  OP_HOVER,  1),
-
+            ("−", 3, 3, OP_BG, OP_HOVER, 1),
             ("1", 4, 0, NUM_BG, NUM_HOVER, 1),
             ("2", 4, 1, NUM_BG, NUM_HOVER, 1),
             ("3", 4, 2, NUM_BG, NUM_HOVER, 1),
-            ("+", 4, 3, OP_BG,  OP_HOVER, 1),
-
+            ("+", 4, 3, OP_BG, OP_HOVER, 1),
             ("0", 5, 0, NUM_BG, NUM_HOVER, 2),
             (".", 5, 2, NUM_BG, NUM_HOVER, 1),
-            ("=", 5, 3, EQ_BG,  EQ_HOVER, 1),
+            ("=", 5, 3, EQ_BG, EQ_HOVER, 1),
         ]
 
         for text, row, col, bg, hover, span in buttons:
-            btn = ctk.CTkButton(
+            border_color = "#FFD18A" if bg == OP_BG else (
+                "#8CC8FF" if bg == EQ_BG else "#454A56"
+            )
+            btn = self.create_neumorphic_button(
                 self.std_frame,
                 text=text,
-                font=("Segoe UI Semibold", 22),
+                command=lambda t=text: self.on_button_click(t),
                 fg_color=bg,
                 hover_color=hover,
                 text_color="#FFFFFF",
-                corner_radius=18,
-                command=lambda t=text: self.on_button_click(t)
+                font_size=22,
+                border_color=border_color,
+                corner_radius=18
             )
             btn.grid(row=row, column=col, columnspan=span, padx=5, pady=5, sticky="nsew")
 
@@ -310,6 +369,7 @@ class ModernCalculator(ctk.CTk):
 
         if value == "MC":
             self.memory_value = 0
+            self.memory_indicator.configure(text="")
             return
 
         if value == "C":
@@ -374,7 +434,7 @@ class ModernCalculator(ctk.CTk):
                 return
 
         if to_insert == ".":
-            tokens = re.split(r"[+\-−×÷%^()]", self.current_expression)
+            tokens = re.split(r"[+\\-−×÷%^()]", self.current_expression)
             last_token = tokens[-1] if tokens else ""
             if "." in last_token:
                 return
@@ -382,7 +442,7 @@ class ModernCalculator(ctk.CTk):
                 to_insert = "0."
 
         if to_insert.isdigit() and to_insert != "0" and self.current_expression.endswith("0"):
-            tokens = re.split(r"[+\-−×÷%^()]", self.current_expression)
+            tokens = re.split(r"[+\\-−×÷%^()]", self.current_expression)
             if tokens and tokens[-1] == "0":
                 self.current_expression = self.current_expression[:-1]
 
@@ -477,6 +537,7 @@ class ModernCalculator(ctk.CTk):
             if not math.isfinite(value):
                 raise OverflowError("Result is non-finite")
             self.memory_value += direction * value
+            self.memory_indicator.configure(text="M")
         except ZeroDivisionError:
             self._show_error(self.current_expression, "Can't ÷ 0")
         except OverflowError:
@@ -487,6 +548,7 @@ class ModernCalculator(ctk.CTk):
     def recall_memory(self):
         """Insert the stored memory value into the current expression."""
         value = self._format_result(self.memory_value)
+        self.memory_indicator.configure(text="M")
         if self.result_displayed or not self.current_expression:
             self.current_expression = value
         else:

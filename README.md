@@ -1,6 +1,6 @@
 # Modern Python Calculator
 
-A desktop calculator built with Python and CustomTkinter. It includes a standard keypad, an optional scientific keypad, and a dark theme.
+A desktop calculator built with Python and CustomTkinter. It features a soft neumorphic dark interface, a standard keypad, and an optional scientific keypad.
 
 ## Features
 
@@ -9,6 +9,7 @@ A desktop calculator built with Python and CustomTkinter. It includes a standard
 - Degree/radian selection for trigonometric functions
 - Memory operations: **M+**, **M−**, **MR**, and **MC**
 - Calculation history with clickable results; the most recent 50 calculations are kept while the app is open
+- Raised, softly beveled buttons and a recessed display panel
 - Keyboard input, including Enter to calculate, Backspace to delete, and Escape to clear
 - Restricted expression parsing for supported math operations
 
