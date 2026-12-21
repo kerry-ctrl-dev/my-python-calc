@@ -1,5 +1,7 @@
 # Modern Python Calculator
 
+[![Tests](https://github.com/kerry-ctrl-dev/my-python-calc/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/kerry-ctrl-dev/my-python-calc/actions/workflows/ci.yml)
+
 A desktop calculator built with Python and CustomTkinter. It features a soft neumorphic dark interface, a standard keypad, and an optional scientific keypad.
 
 ## Features
