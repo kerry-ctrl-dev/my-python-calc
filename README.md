@@ -9,9 +9,13 @@ A desktop calculator built with Python and CustomTkinter. It features a soft neu
 - Degree/radian selection for trigonometric functions
 - Memory operations: **M+**, **M−**, **MR**, and **MC**
 - Calculation history with clickable results; the most recent 50 calculations are saved between runs
+- Export calculation history to CSV, with a confirmation before clearing saved entries
 - Raised, softly beveled buttons and a recessed display panel
 - Dark/light theme toggle and a resizable window that adjusts the display to fit
 - Keyboard input, including Enter to calculate, Backspace to delete, and Escape to clear
+- Implicit multiplication (for example `2(3+4)`, `2π`, and `2sin(30)`)
+- Postfix percent conversion (`50%` evaluates to `0.5`; `200+10%` evaluates to `200.1`)
+- Readable messages for invalid input, out-of-range functions, and division by zero
 - Bounded expression parsing and numeric limits for supported math operations
 
 Calculation history is stored in the user's application data/state directory. Calculator memory resets when the app closes.
@@ -60,3 +64,16 @@ Use the on-screen buttons to switch between degrees and radians and operate calc
 ```powershell
 python -m unittest discover -s tests -v
 ```
+
+GitHub Actions runs syntax checks and the test suite on Windows, macOS, and Linux for Python 3.10 and 3.13.
+
+## Windows release
+
+Push a version tag such as `v1.0.0` to trigger a Windows executable build and publish a GitHub Release containing `ModernCalculator.exe`. Install the build dependency locally with:
+
+```powershell
+python -m pip install -r requirements-dev.txt
+python -m PyInstaller --noconfirm --clean --onefile --windowed --collect-all customtkinter --name ModernCalculator calc.py
+```
+
+The resulting executable is written to `dist\ModernCalculator.exe`.
