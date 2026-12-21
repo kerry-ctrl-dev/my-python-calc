@@ -5,15 +5,16 @@ A desktop calculator built with Python and CustomTkinter. It features a soft neu
 ## Features
 
 - Standard arithmetic, parentheses, decimals, and percentage input
-- Scientific mode with `sin`, `cos`, `tan`, square root, powers, π, and e
+- Scientific mode with trigonometric and inverse-trigonometric functions, square root, powers, factorial, `ln`, `log`, π, and e
 - Degree/radian selection for trigonometric functions
 - Memory operations: **M+**, **M−**, **MR**, and **MC**
-- Calculation history with clickable results; the most recent 50 calculations are kept while the app is open
+- Calculation history with clickable results; the most recent 50 calculations are saved between runs
 - Raised, softly beveled buttons and a recessed display panel
+- Dark/light theme toggle and a resizable window that adjusts the display to fit
 - Keyboard input, including Enter to calculate, Backspace to delete, and Escape to clear
-- Restricted expression parsing for supported math operations
+- Bounded expression parsing and numeric limits for supported math operations
 
-Memory and history are held in memory and reset when the application closes.
+Calculation history is stored in the user's application data/state directory. Calculator memory resets when the app closes.
 
 ## Requirements
 
@@ -48,5 +49,14 @@ python -m venv .venv
 | `Enter` | Calculate |
 | `Backspace` | Delete the last input |
 | `Escape` | Clear the current calculation |
+| `H` | Open calculation history |
+| `S` | Toggle scientific mode |
+| `T` | Switch light/dark theme |
 
-Use the on-screen buttons to toggle scientific mode, switch between degrees and radians, open history, and operate calculator memory.
+Use the on-screen buttons to switch between degrees and radians and operate calculator memory. The app limits expression length, nesting depth, exponent size, and result magnitude to keep calculations responsive.
+
+## Run tests
+
+```powershell
+python -m unittest discover -s tests -v
+``n

@@ -1,11 +1,68 @@
 import ast
+import json
+import logging
 import math
+import os
 import re
+from pathlib import Path
+from tkinter import messagebox
+
 import customtkinter as ctk
 
 # --- APPEARANCE & THEME CONFIGURATION ---
 ctk.set_appearance_mode("dark")
 ctk.set_default_color_theme("blue")
+
+HISTORY_LIMIT = 50
+MAX_EXPRESSION_LENGTH = 256
+MAX_EXPRESSION_DEPTH = 32
+MAX_RESULT_MAGNITUDE = 1e100
+MAX_EXPONENT_MAGNITUDE = 1000
+
+
+def history_file_path():
+    """Return a per-user location for persisted calculator history."""
+    if os.name == "nt":
+        base = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming")
+    else:
+        base = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state")
+    return base / "modern-python-calculator" / "history.json"
+
+
+def load_history(path):
+    """Read and validate the saved list of expression/result pairs."""
+    if not path.exists():
+        return []
+
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, list):
+        raise ValueError("History file must contain a list.")
+
+    entries = []
+    for item in data:
+        if (
+            not isinstance(item, dict)
+            or not isinstance(item.get("expression"), str)
+            or not isinstance(item.get("result"), str)
+        ):
+            raise ValueError("History file contains an invalid entry.")
+        entries.append((item["expression"], item["result"]))
+    return entries[-HISTORY_LIMIT:]
+
+
+def save_history(path, entries):
+    """Atomically save the most recent calculations."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = [
+        {"expression": expression, "result": result}
+        for expression, result in entries[-HISTORY_LIMIT:]
+    ]
+    temporary_path = path.with_name(path.name + ".tmp")
+    temporary_path.write_text(
+        json.dumps(data, ensure_ascii=False, indent=2),
+        encoding="utf-8"
+    )
+    os.replace(temporary_path, path)
 
 
 class SafeMathEvaluator:
@@ -17,12 +74,15 @@ class SafeMathEvaluator:
         ast.UAdd, ast.USub
     )
     ALLOWED_NAMES = {"pi", "e"}
-    ALLOWED_FUNCS = {"sin", "cos", "tan", "sqrt"}
+    ALLOWED_FUNCS = {
+        "sin", "cos", "tan", "asin", "acos", "atan",
+        "sqrt", "ln", "log", "factorial"
+    }
 
     @classmethod
-    def is_safe(cls, node):
-        """Recursively validates that the AST contains only allowed mathematical operations."""
-        if not isinstance(node, cls.ALLOWED_NODES):
+    def is_safe(cls, node, depth=0):
+        """Validate node types, function calls, and expression nesting."""
+        if depth > MAX_EXPRESSION_DEPTH or not isinstance(node, cls.ALLOWED_NODES):
             return False
         if isinstance(node, ast.Name):
             if node.id not in cls.ALLOWED_NAMES and node.id not in cls.ALLOWED_FUNCS:
@@ -32,7 +92,71 @@ class SafeMathEvaluator:
                 return False
             if len(node.args) != 1 or node.keywords:
                 return False
-        return all(cls.is_safe(child) for child in ast.iter_child_nodes(node))
+        return all(
+            cls.is_safe(child, depth + 1)
+            for child in ast.iter_child_nodes(node)
+        )
+
+    @classmethod
+    def evaluate(cls, node, functions, constants):
+        """Evaluate a validated AST without Python eval and enforce numeric limits."""
+        if isinstance(node, ast.Expression):
+            return cls.evaluate(node.body, functions, constants)
+
+        if isinstance(node, ast.Constant):
+            if isinstance(node.value, bool) or not isinstance(node.value, (int, float)):
+                raise ValueError("Only numeric constants are supported.")
+            return cls._bounded(float(node.value))
+
+        if isinstance(node, ast.Name):
+            if node.id in constants:
+                return constants[node.id]
+            raise ValueError("Unknown calculator constant.")
+
+        if isinstance(node, ast.UnaryOp):
+            operand = cls.evaluate(node.operand, functions, constants)
+            if isinstance(node.op, ast.UAdd):
+                return operand
+            if isinstance(node.op, ast.USub):
+                return cls._bounded(-operand)
+            raise ValueError("Unsupported unary operator.")
+
+        if isinstance(node, ast.BinOp):
+            left = cls.evaluate(node.left, functions, constants)
+            right = cls.evaluate(node.right, functions, constants)
+            if isinstance(node.op, ast.Add):
+                result = left + right
+            elif isinstance(node.op, ast.Sub):
+                result = left - right
+            elif isinstance(node.op, ast.Mult):
+                result = left * right
+            elif isinstance(node.op, ast.Div):
+                result = left / right
+            elif isinstance(node.op, ast.Mod):
+                result = left % right
+            elif isinstance(node.op, ast.Pow):
+                if abs(right) > MAX_EXPONENT_MAGNITUDE:
+                    raise OverflowError("Exponent is too large.")
+                result = left ** right
+            else:
+                raise ValueError("Unsupported binary operator.")
+            return cls._bounded(result)
+
+        if isinstance(node, ast.Call):
+            function = functions[node.func.id]
+            argument = cls.evaluate(node.args[0], functions, constants)
+            return cls._bounded(function(argument))
+
+        raise ValueError("Unsupported expression.")
+
+    @staticmethod
+    def _bounded(value):
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError("Expression did not produce a number.")
+        value = float(value)
+        if not math.isfinite(value) or abs(value) > MAX_RESULT_MAGNITUDE:
+            raise OverflowError("Result is outside the supported range.")
+        return value
 
 
 class ModernCalculator(ctk.CTk):
@@ -42,11 +166,11 @@ class ModernCalculator(ctk.CTk):
         # Window configuration
         self.title("Modern Calculator")
         self.normal_width = 380
-        self.sci_width = 570
+        self.sci_width = 700
         self.window_height = 620
         self.geometry(f"{self.normal_width}x{self.window_height}")
-        self.resizable(False, False)
-        self.configure(fg_color="#1B1D24")
+        self.minsize(340, 540)
+        self.resizable(True, True)
 
         # State variables
         self.current_expression = ""
@@ -55,13 +179,24 @@ class ModernCalculator(ctk.CTk):
         self.angle_mode = "DEG"  # "DEG" or "RAD"
         self.memory_value = 0
         self.calculation_history = []
+        self.history_path = history_file_path()
         self.history_window = None
+        self.theme_mode = "dark"
+        self._theme_widgets = []
+        self._last_display_text = "0"
+        self._last_display_font_size = None
 
         # Build UI components
+        self._register_theme_widget(
+            self,
+            {"fg_color": "#1B1D24"},
+            {"fg_color": "#E9EDF5"}
+        )
         self.create_top_bar()
         self.create_display()
         self.create_main_container()
         self.bind_keyboard()
+        self._load_history()
 
     def create_top_bar(self):
         """Top bar containing Scientific Mode switch and DEG/RAD toggle."""
@@ -80,7 +215,31 @@ class ModernCalculator(ctk.CTk):
             width=115,
             command=self.toggle_scientific_mode
         )
+        self._register_theme_widget(
+            self.sci_toggle_btn,
+            {"fg_color": "#242429", "hover_color": "#323238", "text_color": "#E5E5EA"},
+            {"fg_color": "#DDE3EE", "hover_color": "#CDD6E5", "text_color": "#30384A"}
+        )
         self.sci_toggle_btn.pack(side="left")
+
+        self.theme_btn = ctk.CTkButton(
+            top_frame,
+            text="Theme: Dark",
+            font=("Segoe UI Semibold", 12),
+            fg_color="#242429",
+            hover_color="#323238",
+            text_color="#E5E5EA",
+            corner_radius=12,
+            height=28,
+            width=100,
+            command=self.toggle_theme
+        )
+        self._register_theme_widget(
+            self.theme_btn,
+            {"fg_color": "#242429", "hover_color": "#323238", "text_color": "#E5E5EA"},
+            {"fg_color": "#DDE3EE", "hover_color": "#CDD6E5", "text_color": "#30384A"}
+        )
+        self.theme_btn.pack(side="left", padx=(8, 0))
 
         self.history_btn = ctk.CTkButton(
             top_frame,
@@ -93,6 +252,11 @@ class ModernCalculator(ctk.CTk):
             height=28,
             width=72,
             command=self.show_history
+        )
+        self._register_theme_widget(
+            self.history_btn,
+            {"fg_color": "#242429", "hover_color": "#323238", "text_color": "#E5E5EA"},
+            {"fg_color": "#DDE3EE", "hover_color": "#CDD6E5", "text_color": "#30384A"}
         )
         self.history_btn.pack(side="right")
 
@@ -108,6 +272,37 @@ class ModernCalculator(ctk.CTk):
             width=54,
             command=self.toggle_angle_mode
         )
+        self._register_theme_widget(
+            self.angle_btn,
+            {"fg_color": "#2C2C32", "hover_color": "#3A3A40", "text_color": "#0A84FF"},
+            {"fg_color": "#D6E4F8", "hover_color": "#C7D9F2", "text_color": "#075DB5"}
+        )
+
+    def _register_theme_widget(self, widget, dark_options, light_options):
+        """Track a widget's colors so the appearance toggle can update it."""
+        self._theme_widgets.append((widget, dark_options, light_options))
+        options = dark_options if self.theme_mode == "dark" else light_options
+        widget.configure(**options)
+
+    def toggle_theme(self):
+        """Switch the calculator between its dark and light color palettes."""
+        self.theme_mode = "light" if self.theme_mode == "dark" else "dark"
+        ctk.set_appearance_mode(self.theme_mode)
+
+        live_widgets = []
+        for widget, dark_options, light_options in self._theme_widgets:
+            if widget.winfo_exists():
+                options = dark_options if self.theme_mode == "dark" else light_options
+                widget.configure(**options)
+                live_widgets.append((widget, dark_options, light_options))
+        self._theme_widgets = live_widgets
+        if self.sci_mode:
+            self.sci_toggle_btn.configure(
+                fg_color="#0A84FF",
+                hover_color="#3399FF",
+                text_color="#FFFFFF"
+            )
+        self.theme_btn.configure(text=f"Theme: {self.theme_mode.title()}")
 
     def create_display(self):
         """Top display area for history expression and current readout."""
@@ -118,23 +313,44 @@ class ModernCalculator(ctk.CTk):
             border_width=1,
             border_color="#343843"
         )
+        self._register_theme_widget(
+            display_frame,
+            {"fg_color": "#22252E", "border_color": "#343843"},
+            {"fg_color": "#E2E8F2", "border_color": "#C5CFDF"}
+        )
         display_frame.pack(fill="x", padx=18, pady=(18, 14), ipady=8)
 
         header = ctk.CTkFrame(display_frame, fg_color="transparent")
+        self._register_theme_widget(
+            header,
+            {"fg_color": "transparent"},
+            {"fg_color": "transparent"}
+        )
         header.pack(fill="x", padx=16, pady=(4, 0))
-        ctk.CTkLabel(
+        title_label = ctk.CTkLabel(
             header,
             text="CALCULATOR",
             font=("Segoe UI Semibold", 11),
             text_color="#9299A8",
             anchor="w"
-        ).pack(side="left")
+        )
+        self._register_theme_widget(
+            title_label,
+            {"text_color": "#9299A8"},
+            {"text_color": "#5D6778"}
+        )
+        title_label.pack(side="left")
         self.memory_indicator = ctk.CTkLabel(
             header,
             text="",
             font=("Segoe UI Semibold", 11),
             text_color="#64D2FF",
             anchor="e"
+        )
+        self._register_theme_widget(
+            self.memory_indicator,
+            {"text_color": "#64D2FF"},
+            {"text_color": "#0867A8"}
         )
         self.memory_indicator.pack(side="right")
 
@@ -144,6 +360,11 @@ class ModernCalculator(ctk.CTk):
             font=("Segoe UI", 14),
             text_color="#9BA2B0",
             anchor="e"
+        )
+        self._register_theme_widget(
+            self.history_label,
+            {"text_color": "#9BA2B0"},
+            {"text_color": "#687386"}
         )
         self.history_label.pack(fill="x", padx=16, pady=(8, 0))
 
@@ -155,6 +376,44 @@ class ModernCalculator(ctk.CTk):
             anchor="e"
         )
         self.display_label.pack(fill="x", padx=16, pady=(0, 5))
+        self.display_label.bind("<Configure>", self._fit_display_font)
+
+    def _fit_display_font(self, event=None):
+        """Scale the readout font to the available width as the window is resized."""
+        width = event.width if event is not None else self.display_label.winfo_width()
+        if width <= 1:
+            return
+        char_count = max(len(self._last_display_text), 1)
+        font_size = min(48, max(14, int(width / (char_count * 0.62)))
+        if font_size != self._last_display_font_size:
+            self._last_display_font_size = font_size
+            self.display_label.configure(font=("Segoe UI Semibold", font_size))
+
+    def _load_history(self):
+        """Restore recent calculations and report unreadable saved history."""
+        try:
+            self.calculation_history = load_history(self.history_path)
+        except (OSError, ValueError):
+            logging.exception("Could not load calculator history from %s", self.history_path)
+            self.after_idle(
+                lambda: messagebox.showwarning(
+                    "History unavailable",
+                    "Saved calculation history could not be read. New calculations will still work.",
+                    parent=self
+                )
+            )
+
+    def _persist_history(self):
+        """Save recent calculations, surfacing file-system errors to the user."""
+        try:
+            save_history(self.history_path, self.calculation_history)
+        except OSError:
+            logging.exception("Could not save calculator history to %s", self.history_path)
+            messagebox.showerror(
+                "Could not save history",
+                "The calculation worked, but its history could not be saved.",
+                parent=self
+            )
 
     def create_neumorphic_button(
         self,
@@ -174,6 +433,11 @@ class ModernCalculator(ctk.CTk):
             fg_color="#111319",
             corner_radius=corner_radius
         )
+        self._register_theme_widget(
+            surface,
+            {"fg_color": "#111319"},
+            {"fg_color": "#C9D1DF"}
+        )
         button = ctk.CTkButton(
             surface,
             text=text,
@@ -185,6 +449,33 @@ class ModernCalculator(ctk.CTk):
             border_color=border_color,
             corner_radius=max(corner_radius - 2, 1),
             command=command
+        )
+        self._register_theme_widget(
+            button,
+            {
+                "fg_color": fg_color,
+                "hover_color": hover_color,
+                "text_color": text_color,
+                "border_color": border_color
+            },
+            {
+                "fg_color": {
+                    "#242429": "#F0F3F8",
+                    "#1C1C21": "#F0F3F8",
+                    "#3A3A40": "#DDE3EE",
+                }.get(fg_color, fg_color),
+                "hover_color": {
+                    "#323238": "#E2E8F2",
+                    "#2C2C34": "#E2E8F2",
+                    "#4C4C54": "#CDD6E5",
+                }.get(hover_color, hover_color),
+                "text_color": (
+                    "#176E9C" if text_color != "#FFFFFF"
+                    else "#364155" if fg_color in ("#242429", "#1C1C21", "#3A3A40")
+                    else text_color
+                ),
+                "border_color": "#C3CCDA"
+            }
         )
         button.place(relx=0, rely=0, relwidth=0.96, relheight=0.94)
         return surface
@@ -205,20 +496,21 @@ class ModernCalculator(ctk.CTk):
 
     def build_scientific_buttons(self):
         """Build grid of scientific operation buttons."""
-        for i in range(2):
+        for i in range(3):
             self.sci_frame.grid_columnconfigure(i, weight=1, uniform="scicol")
-        for i in range(5):
+        for i in range(6):
             self.sci_frame.grid_rowconfigure(i, weight=1, uniform="scirow")
 
         SCI_BG = "#1C1C21"
         SCI_HOVER = "#2C2C34"
 
         sci_buttons = [
-            ("sin", 0, 0), ("cos", 0, 1),
-            ("tan", 1, 0), ("√", 1, 1),
-            ("xʸ",  2, 0), ("x²", 2, 1),
-            ("(", 3, 0), (")", 3, 1),
-            ("π", 4, 0), ("e", 4, 1),
+            ("sin", 0, 0), ("cos", 0, 1), ("tan", 0, 2),
+            ("asin", 1, 0), ("acos", 1, 1), ("atan", 1, 2),
+            ("√", 2, 0), ("xʸ", 2, 1), ("x²", 2, 2),
+            ("ln", 3, 0), ("log", 3, 1), ("n!", 3, 2),
+            ("(", 4, 0), (")", 4, 1), ("π", 4, 2),
+            ("e", 5, 0),
         ]
 
         for text, row, col in sci_buttons:
@@ -229,7 +521,7 @@ class ModernCalculator(ctk.CTk):
                 fg_color=SCI_BG,
                 hover_color=SCI_HOVER,
                 text_color="#8DDEFF",
-                font_size=17,
+                font_size=15,
                 border_color="#39414B",
                 corner_radius=16
             )
@@ -272,22 +564,26 @@ class ModernCalculator(ctk.CTk):
             ("C", 1, 0, TOP_BG, TOP_HOVER, 1),
             ("⌫", 1, 1, TOP_BG, TOP_HOVER, 1),
             ("%", 1, 2, TOP_BG, TOP_HOVER, 1),
-            ("÷", 1, 3, OP_BG, OP_HOVER, 1),
+            ("÷", 1, 3, OP_BG,  OP_HOVER,  1),
+
             ("7", 2, 0, NUM_BG, NUM_HOVER, 1),
             ("8", 2, 1, NUM_BG, NUM_HOVER, 1),
             ("9", 2, 2, NUM_BG, NUM_HOVER, 1),
-            ("×", 2, 3, OP_BG, OP_HOVER, 1),
+            ("×", 2, 3, OP_BG,  OP_HOVER,  1),
+
             ("4", 3, 0, NUM_BG, NUM_HOVER, 1),
             ("5", 3, 1, NUM_BG, NUM_HOVER, 1),
             ("6", 3, 2, NUM_BG, NUM_HOVER, 1),
-            ("−", 3, 3, OP_BG, OP_HOVER, 1),
+            ("−", 3, 3, OP_BG,  OP_HOVER,  1),
+
             ("1", 4, 0, NUM_BG, NUM_HOVER, 1),
             ("2", 4, 1, NUM_BG, NUM_HOVER, 1),
             ("3", 4, 2, NUM_BG, NUM_HOVER, 1),
-            ("+", 4, 3, OP_BG, OP_HOVER, 1),
+            ("+", 4, 3, OP_BG,  OP_HOVER, 1),
+
             ("0", 5, 0, NUM_BG, NUM_HOVER, 2),
             (".", 5, 2, NUM_BG, NUM_HOVER, 1),
-            ("=", 5, 3, EQ_BG, EQ_HOVER, 1),
+            ("=", 5, 3, EQ_BG,  EQ_HOVER, 1),
         ]
 
         for text, row, col, bg, hover, span in buttons:
@@ -311,15 +607,35 @@ class ModernCalculator(ctk.CTk):
         """Toggle scientific keypad and adjust window dimensions."""
         self.sci_mode = not self.sci_mode
         if self.sci_mode:
-            self.sci_toggle_btn.configure(text="Scientific: ON", fg_color="#0A84FF", text_color="#FFFFFF")
+            self.sci_toggle_btn.configure(
+                text="Scientific: ON",
+                fg_color="#0A84FF",
+                hover_color="#3399FF",
+                text_color="#FFFFFF"
+            )
             self.angle_btn.pack(side="right")
             self.sci_frame.pack(side="left", fill="both", expand=True, padx=(0, 8), before=self.std_frame)
-            self.geometry(f"{self.sci_width}x{self.window_height}")
+            self.geometry(f"{self.sci_width}x{max(self.winfo_height(), 540)}")
         else:
-            self.sci_toggle_btn.configure(text="Scientific: OFF", fg_color="#242429", text_color="#E5E5EA")
+            if self.theme_mode == "dark":
+                inactive_colors = {
+                    "fg_color": "#242429",
+                    "hover_color": "#323238",
+                    "text_color": "#E5E5EA"
+                }
+            else:
+                inactive_colors = {
+                    "fg_color": "#DDE3EE",
+                    "hover_color": "#CDD6E5",
+                    "text_color": "#30384A"
+                }
+            self.sci_toggle_btn.configure(
+                text="Scientific: OFF",
+                **inactive_colors
+            )
             self.angle_btn.pack_forget()
             self.sci_frame.pack_forget()
-            self.geometry(f"{self.normal_width}x{self.window_height}")
+            self.geometry(f"{self.normal_width}x{max(self.winfo_height(), 540)}")
 
     def toggle_angle_mode(self):
         """Switch trigonometric calculation between Degrees and Radians."""
@@ -329,16 +645,27 @@ class ModernCalculator(ctk.CTk):
     def bind_keyboard(self):
         """Bind physical keyboard keys to calculator inputs."""
         self.bind("<Key>", self.on_key_press)
-        self.bind("<Return>", lambda event: self._handle_key("="))
-        self.bind("<KP_Enter>", lambda event: self._handle_key("="))
-        self.bind("<BackSpace>", lambda event: self._handle_key("⌫"))
-        self.bind("<Escape>", lambda event: self._handle_key("C"))
+        self.bind("<Return>", lambda _event: self._handle_key("="))
+        self.bind("<KP_Enter>", lambda _event: self._handle_key("="))
+        self.bind("<BackSpace>", lambda _event: self._handle_key("⌫"))
+        self.bind("<Escape>", lambda _event: self._handle_key("C"))
 
     def _handle_key(self, value):
         self.on_button_click(value)
         return "break"
 
     def on_key_press(self, event):
+        shortcut = event.char.lower()
+        if shortcut == "h":
+            self.show_history()
+            return "break"
+        if shortcut == "s":
+            self.toggle_scientific_mode()
+            return "break"
+        if shortcut == "t":
+            self.toggle_theme()
+            return "break"
+
         char_map = {
             "/": "÷",
             "*": "×",
@@ -398,10 +725,19 @@ class ModernCalculator(ctk.CTk):
             self.evaluate_expression()
             return
 
+        if value == "n!":
+            self.apply_factorial()
+            return
+
         insert_map = {
             "sin": "sin(",
             "cos": "cos(",
             "tan": "tan(",
+            "asin": "asin(",
+            "acos": "acos(",
+            "atan": "atan(",
+            "ln": "ln(",
+            "log": "log(",
             "√": "√(",
             "xʸ": "^",
             "x²": "^2"
@@ -434,7 +770,7 @@ class ModernCalculator(ctk.CTk):
                 return
 
         if to_insert == ".":
-            tokens = re.split(r"[+\\-−×÷%^()]", self.current_expression)
+            tokens = re.split(r"[+\-−×÷%^()]", self.current_expression)
             last_token = tokens[-1] if tokens else ""
             if "." in last_token:
                 return
@@ -442,11 +778,23 @@ class ModernCalculator(ctk.CTk):
                 to_insert = "0."
 
         if to_insert.isdigit() and to_insert != "0" and self.current_expression.endswith("0"):
-            tokens = re.split(r"[+\\-−×÷%^()]", self.current_expression)
+            tokens = re.split(r"[+\-−×÷%^()]", self.current_expression)
             if tokens and tokens[-1] == "0":
                 self.current_expression = self.current_expression[:-1]
 
         self.current_expression += to_insert
+        self.update_display(self.current_expression)
+
+    def apply_factorial(self):
+        """Wrap the trailing integer literal in a factorial call."""
+        match = re.search(r"(?:\d+(?:\.\d*)?|\.\d+)$", self.current_expression)
+        if match is None:
+            return
+        self.current_expression = (
+            self.current_expression[:match.start()]
+            + f"factorial({match.group()})"
+        )
+        self.result_displayed = False
         self.update_display(self.current_expression)
 
     def _trig_func(self, fn, name):
@@ -463,10 +811,23 @@ class ModernCalculator(ctk.CTk):
                         raise ValueError("Tangent undefined at π/2")
                     return math.tan(x)
 
+            if name in ("asin", "acos", "atan"):
+                result = fn(x)
+                return math.degrees(result) if self.angle_mode == "DEG" else result
+
             if self.angle_mode == "DEG":
                 return fn(math.radians(x))
             return fn(x)
         return wrapped
+
+    @staticmethod
+    def _factorial(value):
+        """Calculate factorial for a non-negative integer within display limits."""
+        if value < 0 or not value.is_integer():
+            raise ValueError("Factorial requires a non-negative integer.")
+        if value > 69:
+            raise OverflowError("Factorial is too large to display.")
+        return math.factorial(int(value))
 
     def _format_result(self, result):
         """Formats numeric results cleanly without trailing decimals or floating point noise."""
@@ -496,6 +857,20 @@ class ModernCalculator(ctk.CTk):
 
     def _evaluate_expression_value(self, display_expr):
         """Evaluate a display expression after validating its allowed AST nodes."""
+        if len(display_expr) > MAX_EXPRESSION_LENGTH:
+            raise ValueError("Expression is too long.")
+
+        nesting_depth = 0
+        for character in display_expr:
+            if character == "(":
+                nesting_depth += 1
+                if nesting_depth > MAX_EXPRESSION_DEPTH:
+                    raise ValueError("Expression nesting is too deep.")
+            elif character == ")":
+                nesting_depth -= 1
+                if nesting_depth < 0:
+                    raise ValueError("Expression has unmatched closing parentheses.")
+
         open_parens = display_expr.count("(")
         close_parens = display_expr.count(")")
         if open_parens > close_parens:
@@ -519,12 +894,19 @@ class ModernCalculator(ctk.CTk):
             "sin": self._trig_func(math.sin, "sin"),
             "cos": self._trig_func(math.cos, "cos"),
             "tan": self._trig_func(math.tan, "tan"),
+            "asin": self._trig_func(math.asin, "asin"),
+            "acos": self._trig_func(math.acos, "acos"),
+            "atan": self._trig_func(math.atan, "atan"),
             "sqrt": math.sqrt,
+            "ln": math.log,
+            "log": math.log10,
+            "factorial": self._factorial,
+        }
+        constants = {
             "pi": math.pi,
             "e": math.e,
         }
-        compiled = compile(parsed, "<calculator>", "eval")
-        return eval(compiled, {"__builtins__": {}}, safe_env)
+        return SafeMathEvaluator.evaluate(parsed, safe_env, constants)
 
     def adjust_memory(self, direction):
         """Add or subtract the current expression from calculator memory."""
@@ -566,16 +948,32 @@ class ModernCalculator(ctk.CTk):
         self.history_window.title("Calculation History")
         self.history_window.geometry("360x420")
         self.history_window.configure(fg_color="#121214")
+        self._register_theme_widget(
+            self.history_window,
+            {"fg_color": "#121214"},
+            {"fg_color": "#E9EDF5"}
+        )
 
         header = ctk.CTkFrame(self.history_window, fg_color="transparent")
+        self._register_theme_widget(
+            header,
+            {"fg_color": "transparent"},
+            {"fg_color": "transparent"}
+        )
         header.pack(fill="x", padx=14, pady=(14, 8))
-        ctk.CTkLabel(
+        title = ctk.CTkLabel(
             header,
             text="Recent calculations",
             font=("Segoe UI Semibold", 16),
             text_color="#FFFFFF"
-        ).pack(side="left")
-        ctk.CTkButton(
+        )
+        self._register_theme_widget(
+            title,
+            {"text_color": "#FFFFFF"},
+            {"text_color": "#283246"}
+        )
+        title.pack(side="left")
+        clear_button = ctk.CTkButton(
             header,
             text="Clear",
             width=62,
@@ -583,11 +981,22 @@ class ModernCalculator(ctk.CTk):
             fg_color="#3A3A40",
             hover_color="#4C4C54",
             command=self.clear_history
-        ).pack(side="right")
+        )
+        self._register_theme_widget(
+            clear_button,
+            {"fg_color": "#3A3A40", "hover_color": "#4C4C54", "text_color": "#FFFFFF"},
+            {"fg_color": "#DDE3EE", "hover_color": "#CDD6E5", "text_color": "#30384A"}
+        )
+        clear_button.pack(side="right")
 
         self.history_items_frame = ctk.CTkScrollableFrame(
             self.history_window,
             fg_color="transparent"
+        )
+        self._register_theme_widget(
+            self.history_items_frame,
+            {"fg_color": "transparent"},
+            {"fg_color": "transparent"}
         )
         self.history_items_frame.pack(fill="both", expand=True, padx=10, pady=(0, 12))
         self.refresh_history_window()
@@ -596,24 +1005,39 @@ class ModernCalculator(ctk.CTk):
         """Refresh the history list after a calculation or clear action."""
         for child in self.history_items_frame.winfo_children():
             child.destroy()
+        self._theme_widgets = [
+            item for item in self._theme_widgets if item[0].winfo_exists()
+        ]
 
         if not self.calculation_history:
-            ctk.CTkLabel(
+            empty_label = ctk.CTkLabel(
                 self.history_items_frame,
                 text="No calculations yet",
                 text_color="#8E8E93"
-            ).pack(pady=16)
+            )
+            self._register_theme_widget(
+                empty_label,
+                {"text_color": "#8E8E93"},
+                {"text_color": "#687386"}
+            )
+            empty_label.pack(pady=16)
             return
 
         for expression, result in reversed(self.calculation_history):
-            ctk.CTkButton(
+            entry = ctk.CTkButton(
                 self.history_items_frame,
                 text=f"{expression} = {result}",
                 anchor="e",
                 fg_color="#242429",
                 hover_color="#323238",
                 command=lambda value=result: self.recall_history_result(value)
-            ).pack(fill="x", pady=3)
+            )
+            self._register_theme_widget(
+                entry,
+                {"fg_color": "#242429", "hover_color": "#323238", "text_color": "#FFFFFF"},
+                {"fg_color": "#F0F3F8", "hover_color": "#E2E8F2", "text_color": "#364155"}
+            )
+            entry.pack(fill="x", pady=3)
 
     def recall_history_result(self, value):
         """Use a selected history result as the current calculator value."""
@@ -625,6 +1049,7 @@ class ModernCalculator(ctk.CTk):
     def clear_history(self):
         """Remove saved calculations from the history list."""
         self.calculation_history.clear()
+        self._persist_history()
         self.refresh_history_window()
 
     def evaluate_expression(self):
@@ -643,7 +1068,8 @@ class ModernCalculator(ctk.CTk):
             self.update_display(self.current_expression)
             self.result_displayed = True
             self.calculation_history.append((display_expr, formatted_result))
-            self.calculation_history = self.calculation_history[-50:]
+            self.calculation_history = self.calculation_history[-HISTORY_LIMIT:]
+            self._persist_history()
             if self.history_window is not None and self.history_window.winfo_exists():
                 self.refresh_history_window()
 
@@ -656,14 +1082,9 @@ class ModernCalculator(ctk.CTk):
 
     def update_display(self, text):
         """Updates the main readout label and dynamically scales font size."""
-        length = len(text)
-        if length <= 9:
-            font_size = 44
-        elif length <= 14:
-            font_size = 32
-        else:
-            font_size = 22
-        self.display_label.configure(text=text, font=("Segoe UI Semibold", font_size))
+        self._last_display_text = text
+        self.display_label.configure(text=text)
+        self._fit_display_font()
 
 
 if __name__ == "__main__":
