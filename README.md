@@ -59,4 +59,4 @@ Use the on-screen buttons to switch between degrees and radians and operate calc
 
 ```powershell
 python -m unittest discover -s tests -v
-``n
+```
