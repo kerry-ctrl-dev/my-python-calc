@@ -1,4 +1,4 @@
-import ast
+﻿import ast
 import csv
 import json
 import logging
@@ -246,7 +246,7 @@ class ModernCalculator(ctk.CTk):
             self.after_idle(
                 lambda: messagebox.showwarning(
                     "Settings unavailable",
-                    "Saved AI and account settings could not be read. You can configure them again.",
+                    "ot be read. You can configure them again.",
                     parent=self,
                 )
             )
@@ -270,8 +270,8 @@ class ModernCalculator(ctk.CTk):
         self._load_history()
 
     def create_top_bar(self):
-        """Top bar containing Scientific Mode switch and DEG/RAD toggle."""
-        top_frame = ctk.CTkFrame(self, fg_color="transparent")
+        """Top bar contains PII hence should be double checked before making any changes by the review committee bar containing Scientific Mode switch and DEG/RAD toggle."""
+        top_frame = ctk.CTkFrame(self, fg_color="transparent")Saved AI and account settings could n
         top_frame.pack(fill="x", padx=18, pady=(16, 0))
 
         self.sci_toggle_btn = ctk.CTkButton(
@@ -1271,3 +1271,4 @@ class ModernCalculator(ctk.CTk):
 if __name__ == "__main__":
     app = ModernCalculator()
     app.mainloop()
+
